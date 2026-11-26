@@ -78,7 +78,7 @@ bool leerOperando(const std::vector<Token>& tokens, size_t& i, Operando& op, std
         i++;
         return true;
     }
-
+    
     if (tokens[i].tipo == TOKEN_NUMERO){
         op.tipo = OP_INMEDIATO;
         op.texto = tokens[i].lexema;
