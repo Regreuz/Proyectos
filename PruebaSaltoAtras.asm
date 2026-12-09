@@ -1,0 +1,5 @@
+;Salto hacia atras
+INICIO:
+ADD EAX, 1
+SUB EBX, 1
+JMP INICIO

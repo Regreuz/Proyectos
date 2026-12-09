@@ -63,6 +63,14 @@ int main(int argc, char *argv[]){
         std::string error;
 
         if(codificarInstruccion(instr, ic, ctx, error)){
+            //Impresiones para debugear
+            /*
+            std::cerr << "[debug] linea " << instr.numeroLinea 
+                << " (" << instr.mnemonico << "): ";
+            for (uint8_t b : ic.bytes) std::cerr << std::hex << (int)b << " ";
+            std::cerr << std::dec << " [tam=" << ic.bytes.size() 
+                << ", contador antes=" << ctx.contadorLocalidad << "]" << std::endl;
+            */
             ctx.contadorLocalidad += (uint32_t)ic.bytes.size();
             codificadas.push_back(ic);
         }else{
@@ -92,18 +100,28 @@ int main(int argc, char *argv[]){
     advertirNoUsadas(ctx.tabla);
 
     //Mostrar resultados
-    std::cout <<"Codigo Maquina";
-    for (size_t k = 0; k < codigoMaquina.size(); ++k){
-        std::printf("%02X", codigoMaquina[k]);
-        if ((k+1)%16==0) std::printf("\n");
+    std::cout <<"Codigo Maquina: \n";
+
+    size_t offsetActual = 0;
+    for (const auto& ic : codificadas){
+        std::printf("%04zX ", offsetActual);
+
+        //bytes
+        for (uint8_t b: ic.bytes){
+            std::printf("%02X ", b);
+        }
+        //mnemonico
+        std::printf(" ; %s\n", ic.mnemonico.c_str());
+        offsetActual += ic.bytes.size();
     }
-    std::printf("\n");
+
+    std::printf("\nTotal: %zu bytes\n", codigoMaquina.size());
 
     if (!okParse || !okCod || !okBack){
         for (const std::string& e : errores) std::cerr << "[error] " << e << "\n";
         std::cerr << "Compilacion con errores\n";
     } else {
-        std::cout << "Programa codificado correctamente, salida:\n";
+        std::cout << "Codificado correctamente\n";
     }
     cerrarLectura();
 

@@ -1,3 +1,4 @@
+;Salto hacia adelante
 MOV EAX, 0
 JMP FIN
 
