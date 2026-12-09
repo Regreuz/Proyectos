@@ -1,3 +1,6 @@
+#include "lectura.h"
+#include "lexer.h"
+
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -6,37 +9,15 @@
 #include <cctype> //Para clasificar y transformar caracteres
 #include <cstddef> //Manejo de tipos y macros
 
-//Tipos de tokens
-typedef enum {
-    TOKEN_MNEMONICO,
-    TOKEN_REGISTRO,
-    TOKEN_IDENTIFICADOR,
-    TOKEN_NUMERO,
-    TOKEN_COMA,
-    TOKEN_CORCHETE_ABRE,
-    TOKEN_CORCHETE_CIERRA,
-    TOKEN_OPERADOR,
-    TOKEN_DIRECTIVA,
-    TOKEN_COMENTARIO, 
-    TOKEN_FIN_LINEA,
-    TOKEN_FIN_ARCHIVO,
-    TOKEN_DESCONOCIDO,
-} TipoToken;
+//Transformar todo a mayusculas para evitar que funciones solo para un caso
 
-//Estructura del token
-typedef struct {
-    TipoToken tipo;
-    std::string lexema;
-    size_t numeroLinea;
-    size_t columna;
-} Token;
+static std::string Mayusculas(const std::string& s){
+    std::string r = s;
+    for (char& c : r) c = (char)std::toupper((unsigned char)c);
+    return r;
+}
 
-//Prototipos de lectura
-std::string siguienteLinea();
-bool esFinDeArchivo(const std::string& linea);
-int lineasLeidas();
 //Tamanio de los registros, cuantos bits
-
 int tamR(const std::string& reg_in){
     const std::string reg = Mayusculas(reg_in);
 
@@ -50,15 +31,12 @@ int tamR(const std::string& reg_in){
             return 16;
         }
     
-    return 32;
-}
+    if (reg == "EAX" || reg == "EBX" || reg == "ECX" || reg == "EDX" ||
+        reg == "ESI" || reg == "EDI" || reg == "ESP" || reg == "EBP"){
+            return 32;
+        }
 
-//Transformar todo a mayusculas para evitar que funciones solo para un caso
-
-static std::string Mayusculas(const std::string& s){
-    std::string r = s;
-    for (char& c : r) c = (char)std::toupper((unsigned char)c);
-    return r;
+    return 0; //No es registro valido
 }
 
 //Tablas con palabras reservadas
@@ -67,7 +45,12 @@ static const std::vector<std::string> MNEMONICOS = {
 };
 
 static const std::vector<std::string> REGISTROS = { 
-    "EAX", "EBX", "ECX", "EDX", "ESI", "EDI", "ESP", "EBP"
+    //32 bits
+    "EAX", "EBX", "ECX", "EDX", "ESI", "EDI", "ESP", "EBP", 
+    //16 bits
+    "AX", "BX", "CX", "DX", "SI", "DI", "SP", "BP",
+    //8 bits
+    "AH", "BH", "CH", "DH", "AL", "BL", "CL", "DL"
 };
 
 static const std::vector<std::string> DIRECTIVAS = {
@@ -91,67 +74,31 @@ static bool esOperador(char c) {
     return c == '+' || c == '-' || c == '*' || c == '/' || c == '%';
 }
 
-//Delimitadores
-static bool esComa(char c) {
-    return c == ',';
-}
+//Clasificacion de la palabra
+static TipoToken clasificacionPalabra(const std::string& lexIn){
+    const std::string lex = Mayusculas(lexIn);
 
-static bool esCorcheteAbre(char c){
-    return c == '[';
-}
-
-static bool esCorcheteCierra(char c){
-    return c == ']';
-}
-
-
-//Calsificacion de la palabra
-static TipoToken clasificacionPalabra(const std::string& lex){
-    
-    //Verificar si es un mnemonico
-    for (const auto& mnemonico : MNEMONICOS){
-        if (lex == mnemonico){
-            return TOKEN_MNEMONICO;
-        }
+    for(const auto& m: MNEMONICOS){
+        if (lex == m) return TOKEN_MNEMONICO;
+    }
+    for(const auto& r: REGISTROS){
+        if (lex == r) return TOKEN_REGISTRO;
+    }
+    for(const auto& d: DIRECTIVAS){
+        if (lex == d) return TOKEN_DIRECTIVA;
     }
 
-    //Verificar si es un registro
-    for (const auto& registro : REGISTROS){
-        if (lex == registro){
-            return TOKEN_REGISTRO;
-        }
-    }
+    if (std::regex_match(lexIn, RE_DECIMAL)) return TOKEN_NUMERO;
+    if (std::regex_match(lexIn, RE_HEX_0X) || std::regex_match(lexIn, RE_HEX_H)) return TOKEN_NUMERO;
+    if (std::regex_match(lexIn, RE_IDENTIFICADOR)) return TOKEN_IDENTIFICADOR;
 
-    //Verificar si es una directiva
-    for (const auto& directiva : DIRECTIVAS){
-        if (lex == directiva){
-            return TOKEN_DIRECTIVA;
-        }
-    }
-
-    //Verificar si es un numero decimal
-    if (std::regex_match(lex, RE_DECIMAL)){
-        return TOKEN_NUMERO;
-    }
-
-    //Verificar si es un numero hexadecimal
-    if (std::regex_match(lex, RE_HEX_0X) || std::regex_match(lex, RE_HEX_H)){
-        return TOKEN_NUMERO;
-    }
-
-    //Verificar si es un identificador
-    if (std::regex_match(lex, RE_IDENTIFICADOR)){
-        return TOKEN_IDENTIFICADOR;
-    }
-
-    //Si no coincide con ningun tipo conocido, es desconocido
     return TOKEN_DESCONOCIDO;
 }
-
 
 // Tokenizacion de la linea completita
 
 static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::vector<Token>& salida){
+
     const size_t n = linea.size();
     size_t i = 0;
 
@@ -171,26 +118,27 @@ static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::ve
             t.lexema = linea.substr(i);
             t.numeroLinea = numeroLinea;
             t.columna = i + 1;
+            t.tamanioBits = 0;
             salida.push_back(t);
             i = n;
             break;
         }
 
         //Delimitadores
-        if (esComa(c)){
-            salida.push_back({TOKEN_COMA, std::string(1, c), numeroLinea, i + 1});
+        if (c == ','){
+            salida.push_back({TOKEN_COMA, "," , numeroLinea, i + 1});
             i++;
             continue;
         }
 
-        if (esCorcheteAbre(c)){
-            salida.push_back({TOKEN_CORCHETE_ABRE, std::string(1, c), numeroLinea, i + 1});
+        if (c == '['){
+            salida.push_back({TOKEN_CORCHETE_ABRE, "[", numeroLinea, i + 1});
             i++;
             continue;
         }
 
-        if (esCorcheteCierra(c)){
-            salida.push_back({TOKEN_CORCHETE_CIERRA, std::string(1, c), numeroLinea, i + 1});
+        if (c == ']'){
+            salida.push_back({TOKEN_CORCHETE_CIERRA, "]", numeroLinea, i + 1});
             i++;
             continue;
         }
@@ -205,33 +153,29 @@ static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::ve
         //Palabras, letras, digitos, '_'
         if (std::isalnum((unsigned char)c) || c == '_'){
             size_t inicio = i;
-            while (i < n) {
-                char cc = linea[i];
-                if (std::isalnum((unsigned char)cc) || cc == '_'){
-                    i++;
-                } else {
-                    break;
-                }
-            }
+            while (i < n && (std::isalnum((unsigned char)linea[i]) || linea[i] == '_')) i++;
+        
             std::string lex = linea.substr(inicio, i - inicio);
+
             Token t;
             t.tipo = clasificacionPalabra(lex);
             t.lexema = lex;
             t.numeroLinea = numeroLinea;
             t.columna = inicio + 1;
             salida.push_back(t);
+
+            if (t.tipo == TOKEN_REGISTRO){
+                t.tamanioBits = tamR(lex);
+            } else {
+                t.tamanioBits = 0;
+            }
+
+            salida.push_back(t);
+
             continue;
         }
         
-        //Para cualquier otro caracter desconocido
-        {
-            Token t;
-            t.tipo = TOKEN_DESCONOCIDO;
-            t.lexema = std::string(1, c);
-            t.numeroLinea = numeroLinea;
-            t.columna = i + 1;
-            salida.push_back(t);
-        }
+        salida.push_back({TOKEN_DESCONOCIDO, std::string(1, c), numeroLinea, i + 1, 0});
         i++;
     }
 
@@ -241,20 +185,25 @@ static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::ve
     eol.lexema = "\n";
     eol.numeroLinea = numeroLinea;
     eol.columna = n + 1;
+    eol.tamanioBits = 0;
     salida.push_back(eol);
 }
 
+// Buffer de los tokens
 
 static std::vector<Token> bufferTokens;
 static size_t indiceBuffer = 0;
 static bool finDetectado = false;
 
 static void emitirFinDeArchivo(size_t linea, size_t col){
+    bufferTokens.clear();
+    indiceBuffer = 0;
     Token t;
     t.tipo = TOKEN_FIN_ARCHIVO;
     t.lexema = "";
     t.numeroLinea = linea;
     t.columna = col;
+    t.tamanioBits = 0;
     bufferTokens.push_back(t);
     finDetectado = true;
 }
@@ -271,8 +220,10 @@ Token siguienteToken(){
         Token t;
         t.tipo = TOKEN_FIN_ARCHIVO;
         t.lexema = "";
+        //Si no hay tokens en el buffer, usar la ultima linea y columna
         t.numeroLinea = bufferTokens.empty() ? 0: bufferTokens.back().numeroLinea;
         t.columna = bufferTokens.empty() ? 0: bufferTokens.back().columna;
+        t.tamanioBits = 0;
         return t;
     }
 
@@ -288,4 +239,30 @@ Token siguienteToken(){
     indiceBuffer = 0;
     tokenizarLinea(linea, (size_t)lineasLeidas(), bufferTokens);
     return bufferTokens[indiceBuffer++];   
+}
+
+//Para imprimir y verificar si hay algo inesperado
+
+const char* nombreTipoToken(TipoToken t){
+    switch(t){
+        case TOKEN_MNEMONICO: return "MNEMONICO";
+        case TOKEN_REGISTRO: return "REGISTRO";
+        case TOKEN_IDENTIFICADOR: return "IDENTIFICADOR";
+        case TOKEN_NUMERO: return "NUMERO";
+        case TOKEN_COMA: return "COMA";
+        case TOKEN_CORCHETE_ABRE: return "CORCHETE_ABRE";
+        case TOKEN_CORCHETE_CIERRA: return "CORCHETE_CIERRA";
+        case TOKEN_OPERADOR: return "OPERADOR";
+        case TOKEN_DIRECTIVA: return "DIRECTIVA";
+        case TOKEN_COMENTARIO: return "COMENTARIO";
+        case TOKEN_DESCONOCIDO: return "DESCONOCIDO";
+        case TOKEN_FIN_LINEA: return "FIN_LINEA";
+        case TOKEN_FIN_ARCHIVO: return "FIN_ARCHIVO";
+        default: return "TIPO_NO_RECONOCIDO";
+    }
+}
+
+void imprimirToken(const Token& t){
+    std::cout << "[" << nombreTipoToken(t.tipo) <<"] '" << t.lexema <<"' (L"
+    << t.numeroLinea << ", C " << t.columna << ", bits= " << t.tamanioBits << ")\n";
 }

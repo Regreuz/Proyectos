@@ -1,251 +1,321 @@
+#include "codificacion.h"
+#include "simbolos.h"
+
 #include <iostream>
 #include <string>
 #include <vector>
 #include <cstdint>
 #include <cctype>
+#include <limits>
 
-typedef enum {
-    OP_REGISTRO,
-    OP_INMEDIATO,
-    OP_ETIQUETA,
-    OP_MEMORIA
-} TipoOperando;
+//Tablas de indices
 
-typedef struct {
-    TipoOperando tipo;
-    std::string texto;
-    int tamanio;
-} Operando;
+//Para 8 bits
+static int indiceRegistros8(const std::string& r){
+    if (r == "AL") return 0;
+    if (r == "CL") return 1;
+    if (r == "DL") return 2;
+    if (r == "BL") return 3;
+    if (r == "AH") return 4;
+    if (r == "CH") return 5;
+    if (r == "DH") return 6;
+    if (r == "BH") return 7;
+    return -1;   // no es registro de 8 bits
+}
 
-typedef struct {
-    std::string mnemonico;
-    std::vector<Operando> operandos;
-    size_t numeroLinea;
-} Instruccion;
+//Para 16 bits
+static int indiceRegistros16(const std::string& r){
+    if (r == "AX") return 0;
+    if (r == "CX") return 1;
+    if (r == "DX") return 2;
+    if (r == "BX") return 3;
+    if (r == "SP") return 4;
+    if (r == "BP") return 5;
+    if (r == "SI") return 6;
+    if (r == "DI") return 7;
+    return -1;   // no es registro de 16 bits
+}
 
-//Estructura de salida 
-typedef struct {
-    std::vector<uint8_t> bytes;
-    size_t numeroLinea;
-    std::string mnemonico;
-} InstruccionCodificada;
-
-//Tablas de registros de para registros
-static int indiceRegistro32(const std::string& reg_in) {
-    std::string reg = reg_in;
-    for (char& c : reg) c = (char)std::toupper((unsigned char)c);
-
-    if (reg == "EAX") return 0;
-    if (reg == "ECX") return 1;
-    if (reg == "EDX") return 2;
-    if (reg == "EBX") return 3;
-    if (reg == "ESP") return 4;
-    if (reg == "EBP") return 5;
-    if (reg == "ESI") return 6;
-    if (reg == "EDI") return 7;
-
+//Para 32 bits
+static int indiceRegistro32(const std::string& r) {
+    if (r == "EAX") return 0;
+    if (r == "ECX") return 1;
+    if (r == "EDX") return 2;
+    if (r == "EBX") return 3;
+    if (r == "ESP") return 4;
+    if (r == "EBP") return 5;
+    if (r == "ESI") return 6;
+    if (r == "EDI") return 7;
     return -1;   // no es registro de 32 bits
 }
 
-//Byte MOdR/M, mod = 11, reg, r/m
-static uint8_t construirModRM_RegReg(int reg, int rm) {
+static int bitsDeRegistro(const std::string& r){
+    if (indiceRegistros8(r) >= 0) return 8;
+    if (indiceRegistros16(r) >= 0) return 16;
+    if (indiceRegistro32(r) >= 0) return 32;
+    return -1;   // no es un registro soportado
+}
+
+//Determinar a que indice deberia ir
+static int indiceSegunTam (const std::string& r, int bits){
+    if (bits == 8) return indiceRegistros8(r);
+    if (bits == 16) return indiceRegistros16(r);
+    if (bits == 32) return indiceRegistro32(r);
+    return -1;   // no es un tamaño de registro soportado
+}
+
+//ModR/M, mod=11, (reg/reg)
+static uint8_t modRM_RegReg(int reg, int rm) {
     return (uint8_t)(0xC0 | ((reg & 0x7) << 3) | (rm & 0x7));
 }
 
-//Codificar con el mnemonico
+//ModR/M, mod=11, extension de opcode
+static uint8_t modRM_ExtOp(int ext, int rm){
+    return (uint8_t)(0xc0 | ((ext & 7) << 3) | (rm & 7));
+}
+
+//Parser del numero
+static bool parsearNumero(const std::string& s, uint32_t& out){
+    if (s.empty()) return false;
+    std::string t = s;
+
+    if (t.back()=='h' || t.back()=='H'){
+        t.pop_back();
+        try {
+            out = (uint32_t)std::stoul(t, nullptr, 16);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+if (t.size() > 2 && t[0]=='0' && (t[1]=='x'||t[1]=='X')){
+        t = t.substr(2);
+        try {
+            out = (uint32_t)std::stoul(t, nullptr, 16);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    try {
+        out = (uint32_t)std::stoul(t, nullptr, 10);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+//Auxiliar para prefijo
+static void prefijoDeTamanio(std::vector<uint8_t>& b, int bits){
+    if (bits == 16) b.push_back(0x66);
+    //32 bits no necesita prefijo
+}
 
 //MOV reg, reg
 //Opcodes: 88 /r (r/m8, r8), 89 /r (r/m32, r32), 8A /r, 8B /r
 static bool codificarMOV_RegReg(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    int src = indiceRegistro32(instr.operandos[1].texto);
+    
+    const auto& op1 = instr.operandos[0];
+    const auto& op2 = instr.operandos[1];
+    int bits = op1.tamanio;
+
+    if (bits != op2.tamanio){
+        error = "MOV reg,reg: los registros deben ser del mismo tamaño";
+        return false;
+    }
+    
+    int dst = indiceSegunTam(op1.texto, bits);
+    int src = indiceSegunTam(op2.texto, bits);
 
     if (dst < 0 || src < 0) {
-        error = "MOV reg,reg: solo se soportan registros de 32 bits";
+        error = "MOV reg,reg: registro no soportado";
         return false;
     }
 
-    out.bytes.push_back(0x89);                              // opcode
-    out.bytes.push_back(construirModRM_RegReg(src, dst));   // reg=fuente, rm=destino
+    if (bits == 8) out.bytes.push_back(0x88);                              
+    else if (bits == 16) {
+        out.bytes.push_back(0x66); 
+        out.bytes.push_back(0x89); 
+    }
+
+    else out.bytes.push_back(0x89);                             
+
+    out.bytes.push_back(modRM_RegReg(src, dst));                           
     return true;
 }
 
-// Para ADD reg, reg
-// Opcodes: 00 /r (r/m8, r8), 01 /r (r/m32, r32), 02 /r, 03 /r
-static bool codificarADD_RegReg(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    int src = indiceRegistro32(instr.operandos[1].texto);
+// Para la ALU (ADD, SUB, CMP con registros reg, reg)
+static bool codificarALU_RegReg(const Instruccion& instr, InstruccionCodificada& out, std::string& error,
+                            uint8_t opcode8, uint8_t opcode32, const std::string& nombre) {
+    
+    const auto& op1 = instr.operandos[0];
+    const auto& op2 = instr.operandos[1];
+    int bits = op1.tamanio;
+
+    if (bits != op2.tamanio){
+        error = "Operación ALU reg,reg: los registros deben ser del mismo tamaño";
+        return false;
+    }
+    
+    int dst = indiceSegunTam(op1.texto, bits);
+    int src = indiceSegunTam(op2.texto, bits);
 
     if (dst < 0 || src < 0) {
-        error = "ADD reg,reg: solo se soportan registros de 32 bits";
+        error = "Operación ALU reg,reg: registro no soportado";
         return false;
     }
 
-    out.bytes.push_back(0x01);
-    out.bytes.push_back(construirModRM_RegReg(src, dst));
-    return true;
-}
-
-// SUB reg, reg
-// Opcodes: 28 /r (r/m8, r8), 29 /r (r/m32, r32), 2A /r, 2B /r
-static bool codificarSUB_RegReg(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    int src = indiceRegistro32(instr.operandos[1].texto);
-
-    if (dst < 0 || src < 0) {
-        error = "SUB reg,reg: solo se soportan registros de 32 bits";
-        return false;
+    if (bits == 8) out.bytes.push_back(opcode8);                              
+    else if (bits == 16) {
+        out.bytes.push_back(0x66); 
+        out.bytes.push_back(opcode32); 
     }
 
-    out.bytes.push_back(0x29);
-    out.bytes.push_back(construirModRM_RegReg(src, dst));
+    else out.bytes.push_back(opcode32);                             
+
+    out.bytes.push_back(modRM_RegReg(src, dst));                           
     return true;
 }
 
-// CMP reg, reg
-// Opcodes: 38 /r (r/m8, r8), 39 /r (r/m32, r32), 3A /r, 3B /r
-static bool codificarCMP_RegReg(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    int src = indiceRegistro32(instr.operandos[1].texto);
-
-    if (dst < 0 || src < 0) {
-        error = "CMP reg,reg: solo se soportan registros de 32 bits";
-        return false;
-    }
-
-    out.bytes.push_back(0x39);
-    out.bytes.push_back(construirModRM_RegReg(src, dst));
-    return true;
-}
-
-// MOV reg, inmediato (32 bits)
-// Opcode: B8+rd id  (MOV r32, imm32)
+// MOV reg, inmediato 
+// Opcode: B8+rd id  MOV reg, imm
 static bool codificarMOV_RegInm(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    if (dst < 0) {
-        error = "MOV reg,imm: destino debe ser registro de 32 bits";
-        return false;
-    }
-
-    // Parsear el inmediato (decimal o hexadecimal)
+    
+    const auto& op1 = instr.operandos[0];
     uint32_t imm = 0;
-    try {
-        imm = (uint32_t)std::stoul(instr.operandos[1].texto, nullptr, 0);
-    } catch (...) {
+
+    if (!parsearNumero(instr.operandos[1].texto, imm)){
         error = "MOV reg,imm: inmediato no numérico: " + instr.operandos[1].texto;
         return false;
     }
 
-    out.bytes.push_back((uint8_t)(0xB8 + dst));   // B8+rd
-    // imm32 little-endian
-    out.bytes.push_back((uint8_t)(imm & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
-    return true;
-}
-
-// ADD reg, inmediato (32 bits)
-// Opcode: 81 /0 id  (ADD r/m32, imm32)
-static bool codificarADD_RegInm(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    if (dst < 0) {
-        error = "ADD reg,imm: destino debe ser registro de 32 bits";
+    int bits = op1.tamanio;
+    int idx = indiceSegunTam(op1.texto, bits);
+    if (idx < 0) {
+        error = "MOV reg,imm: registro no soportado";
         return false;
     }
 
+    if (bits == 8) {
+        out.bytes.push_back((uint8_t)(0xB0 + idx));   // B0+rd
+        out.bytes.push_back((uint8_t)(imm & 0xFF));   // imm8
+    } else if (bits == 16) {
+        out.bytes.push_back(0x66);
+        out.bytes.push_back((uint8_t)(0xB8 + idx));
+        out.bytes.push_back((uint8_t)(imm & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
+    } else {
+        out.bytes.push_back((uint8_t)(0xB8 + idx));
+        out.bytes.push_back((uint8_t)(imm & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
+    }
+    return true;
+}
+
+// Codificacion de la ALU (ADD, SUB, CMP, con reg,imm), (80, 81 con extension) 
+static bool codificarALU_RegInm (const Instruccion& instr, InstruccionCodificada& out, std::string& error,
+                                int ext, const char* nombre) {
+    
+    const auto& op1 = instr.operandos[0];
     uint32_t imm = 0;
-    try {
-        imm = (uint32_t)std::stoul(instr.operandos[1].texto, nullptr, 0);
-    } catch (...) {
-        error = "ADD reg,imm: inmediato no numérico: " + instr.operandos[1].texto;
+
+    if (!parsearNumero(instr.operandos[1].texto, imm)){
+        error = std::string(nombre) + ": inmediato no numerico";
         return false;
     }
 
-    out.bytes.push_back(0x81);
-    out.bytes.push_back(construirModRM_RegReg(0, dst));   // reg=0 (/0 para ADD)
-    out.bytes.push_back((uint8_t)(imm & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
+    int bits = op1.tamanio;
+    int idx = indiceSegunTam(op1.texto, bits);
+    if (idx < 0) {
+        error = std::string(nombre) + " reg,imm: registro no soportado";
+        return false;
+    }
+
+    if (bits == 8) {
+        out.bytes.push_back(0x80);   
+        out.bytes.push_back(modRM_ExtOp(ext, idx));
+        out.bytes.push_back((uint8_t)(imm & 0xFF));   
+    } else if (bits == 16) {
+        out.bytes.push_back(0x66);
+        out.bytes.push_back(0x81);   
+        out.bytes.push_back(modRM_ExtOp(ext, idx));
+        out.bytes.push_back((uint8_t)(imm & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
+    } else {
+        out.bytes.push_back(0x81);   
+        out.bytes.push_back(modRM_ExtOp(ext, idx));
+        out.bytes.push_back((uint8_t)(imm & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
+        out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
+    }
     return true;
 }
 
-// SUB reg, inmediato (32 bits)
-// Opcode: 81 /5 id  (SUB r/m32, imm32)
-static bool codificarSUB_RegInm(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    if (dst < 0) {
-        error = "SUB reg,imm: destino debe ser registro de 32 bits";
+static bool codificarJMP_Etiqueta(const Instruccion& instr, InstruccionCodificada& out, ContextoEnsamblado& ctx, std::string& error){
+    if (instr.operandos[0].tipo != OP_ETIQUETA){
+        error = "JMP: solo se sorportan saltos a etiqueta (rel32)";
         return false;
     }
 
-    uint32_t imm = 0;
-    try {
-        imm = (uint32_t)std::stoul(instr.operandos[1].texto, nullptr, 0);
-    } catch (...) {
-        error = "SUB reg,imm: inmediato no numérico: " + instr.operandos[1].texto;
-        return false;
-    }
+    const std::string& etq = instr.operandos[0].texto;
 
-    out.bytes.push_back(0x81);
-    out.bytes.push_back(construirModRM_RegReg(5, dst));   // reg=5 (/5 para SUB)
-    out.bytes.push_back((uint8_t)(imm & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
-    return true;
-}
+    //Direccion de donde empieza JMP y donde termina
+    uint32_t dirInicio = ctx.contadorLocalidad;
+    uint32_t tamSalto = 5;
+    uint32_t dirSig = dirInicio + tamSalto;
 
-// CMP reg, inmediato (32 bits)
-// Opcode: 81 /7 id  (CMP r/m32, imm32)
-static bool codificarCMP_RegInm(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    int dst = indiceRegistro32(instr.operandos[0].texto);
-    if (dst < 0) {
-        error = "CMP reg,imm: primer operando debe ser registro de 32 bits";
-        return false;
-    }
-
-    uint32_t imm = 0;
-    try {
-        imm = (uint32_t)std::stoul(instr.operandos[1].texto, nullptr, 0);
-    } catch (...) {
-        error = "CMP reg,imm: inmediato no numérico: " + instr.operandos[1].texto;
-        return false;
-    }
-
-    out.bytes.push_back(0x81);
-    out.bytes.push_back(construirModRM_RegReg(7, dst));   // reg=7 (/7 para CMP)
-    out.bytes.push_back((uint8_t)(imm & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 8) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 16) & 0xFF));
-    out.bytes.push_back((uint8_t)((imm >> 24) & 0xFF));
-    return true;
-}
-
-// JMP etiqueta (relativo, 32 bits)
-// Opcode: E9 cd  (JMP rel32)
-// Todavia pendiente, preguntar
-static bool codificarJMP_Etiqueta(const Instruccion& instr, InstruccionCodificada& out, std::string& error) {
-    if (instr.operandos[0].tipo != OP_ETIQUETA) {
-        error = "JMP: solo se soportan saltos a etiqueta (rel32)";
-        return false;
-    }
-
+    //Opcpde+disp32
     out.bytes.push_back(0xE9);
-    out.bytes.push_back(0x00);   // Todavia pendiente
     out.bytes.push_back(0x00);
     out.bytes.push_back(0x00);
     out.bytes.push_back(0x00);
+    out.bytes.push_back(0x00);
+
+    //Salto hacia atras
+    auto it = ctx.tabla.find(etq);
+    if (it != ctx.tabla.end()&&it->second.definida){
+        int64_t disp = (int64_t)it->second.direccion - (int64_t)dirSig;
+
+        if (disp < INT32_MIN || disp > INT32_MAX){
+            error = "JMP " + etq + "fuera de rango";
+            return false;
+        }
+
+        //En este caso el opcode ya esta en out.bytes[0]
+        uint32_t v = (uint32_t)(int32_t)disp;
+        out.bytes[1] = (uint8_t)(v & 0xFF);
+        out.bytes[2] = (uint8_t)((v>>8)& 0xFF);
+        out.bytes[3] = (uint8_t)((v>>16)& 0xFF);
+        out.bytes[4] = (uint8_t)((v>>24)& 0xFF);
+        it->second.usada = true;
+        return true;
+    }
+
+    //Caso en el que el salto va hacia adelante
+    //Se registra la referencia pendiente, la posicion del disp dentro del buffer global
+    //contadorLocalidad (inicio) + 1
+    ReferenciaPendiente ref;
+    ref.nombreEtiqueta = etq;
+    ref.posicionDesplazamiento = dirInicio + 1;
+    ref.direccionSiguienteInstruccion = dirSig;
+    ref.tamanioDesplazamiento = 4;
+    ref.numeroLinea = instr.numeroLinea;
+    ref.resuelta = false;
+    ctx.referencias.push_back(ref);
+
+    //Si la etiqueta existe, pero aun no aparece se marca como usada
+    if (it != ctx.tabla.end()) it->second.usada = true;
+
     return true;
 }
 
 //Codificacion de la instruccion
-bool codificarInstruccion(
-    const Instruccion& instr,
-    InstruccionCodificada& out,
-    std::string& error)
-{
+bool codificarInstruccion(const Instruccion& instr, InstruccionCodificada& out, ContextoEnsamblado& ctx, std::string& error){
     out.bytes.clear();
     out.numeroLinea = instr.numeroLinea;
     out.mnemonico   = instr.mnemonico;
@@ -255,12 +325,10 @@ bool codificarInstruccion(
         return false;
     }
 
-    //JMP, primero porque pues es el unico de una instruccion
-    if (instr.mnemonico == "JMP") {
-        if (instr.operandos[0].tipo == OP_ETIQUETA) {
-            return codificarJMP_Etiqueta(instr, out, error);
-        }
-        error = "JMP: combinación no soportada (solo etiqueta)";
+    if(instr.mnemonico == "JMP"){
+        if(instr.operandos[0].tipo == OP_ETIQUETA)
+            return codificarJMP_Etiqueta(instr, out, ctx, error);
+        error = "JMP: combinacion no soportada";
         return false;
     }
 
@@ -289,10 +357,9 @@ bool codificarInstruccion(
     //ADD
     if (instr.mnemonico == "ADD") {
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_REGISTRO)
-            return codificarADD_RegReg(instr, out, error);
+            return codificarALU_RegReg(instr, out, error, 0x00, 0x01,"ADD");
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_INMEDIATO)
-            return codificarADD_RegInm(instr, out, error);
-
+            return codificarALU_RegInm(instr, out, error, 0 ,"ADD");
         error = "ADD: combinación no soportada";
         return false;
     }
@@ -300,10 +367,9 @@ bool codificarInstruccion(
     //SUB
     if (instr.mnemonico == "SUB") {
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_REGISTRO)
-            return codificarSUB_RegReg(instr, out, error);
+            return codificarALU_RegReg(instr, out, error, 0x28, 0x29,"SUB");
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_INMEDIATO)
-            return codificarSUB_RegInm(instr, out, error);
-
+            return codificarALU_RegInm(instr, out, error, 5, "SUB");
         error = "SUB: combinación no soportada";
         return false;
     }
@@ -311,9 +377,9 @@ bool codificarInstruccion(
     //CMP
     if (instr.mnemonico == "CMP") {
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_REGISTRO)
-            return codificarCMP_RegReg(instr, out, error);
+            return codificarALU_RegReg(instr, out, error, 0x38, 0x39, "CMP");
         if (op1.tipo == OP_REGISTRO && op2.tipo == OP_INMEDIATO)
-            return codificarCMP_RegInm(instr, out, error);
+            return codificarALU_RegInm(instr, out, error, 7, "CMP");
 
         error = "CMP: combinación no soportada";
         return false;
@@ -323,29 +389,20 @@ bool codificarInstruccion(
     return false;
 }
 
-//Funcion de control, proximamente retirar
-void imprimirInstruccionCodificada(const InstruccionCodificada& ic) {
-    std::cout << "[codificar] línea " << ic.numeroLinea
-              << " (" << ic.mnemonico << "): ";
-    for (uint8_t b : ic.bytes) {
-        std::printf("%02X ", b);
-    }
-    std::cout << std::endl;
-}
-
+//Funciones de control, proximamente retirar
 //Codificando en tandas o lotes
-bool codificarPrograma(
-    const std::vector<Instruccion>& instrucciones,
-    std::vector<InstruccionCodificada>& salida,
-    std::vector<std::string>& errores)
-{
+bool codificarPrograma(const std::vector<Instruccion>& instrucciones, ContextoEnsamblado& ctx,
+                        std::vector<InstruccionCodificada>& salida, std::vector<std::string>& errores){
+    
     bool todoOk = true;
 
     for (const auto& instr : instrucciones) {
         InstruccionCodificada ic;
         std::string error;
 
-        if (codificarInstruccion(instr, ic, error)) {
+        if (codificarInstruccion(instr, ic, ctx, error)) {
+            //Avanzar el contador de localidad por el tamanio real emitido
+            ctx.contadorLocalidad += (uint32_t)ic.bytes.size();
             salida.push_back(ic);
         } else {
             errores.push_back("línea " + std::to_string(instr.numeroLinea) +
@@ -354,4 +411,13 @@ bool codificarPrograma(
         }
     }
     return todoOk;
+}
+
+void imprimirInstruccionCodificada(const InstruccionCodificada& ic) {
+    std::cout << "[codificar] línea " << ic.numeroLinea
+              << " (" << ic.mnemonico << "): ";
+    for (uint8_t b : ic.bytes) {
+        std::printf("%02X ", b);
+    }
+    std::cout << "\n";
 }

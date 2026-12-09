@@ -1,3 +1,4 @@
+#include "lectura.h"
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -20,7 +21,6 @@ void inicializarLectura(std::ifstream&& stream){
 
     if (!archivoAbierto){
     std::cerr << "Error: No se puede abrir el archivo" << std::endl;
-    return;
     }
 }
 

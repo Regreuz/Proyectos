@@ -1,3 +1,6 @@
+#include "parser.h"
+#include "lexer.h"
+
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -5,58 +8,6 @@
 #include <regex> //Comprueba si una expresion regular coincide con la cadena destino
 #include <cctype> //Para clasificar y transformar caracteres
 #include <cstddef> //Manejo de tipos y macros
-
-//Tipos de tokens
-typedef enum {
-    TOKEN_MNEMONICO,
-    TOKEN_REGISTRO,
-    TOKEN_IDENTIFICADOR,
-    TOKEN_NUMERO,
-    TOKEN_COMA,
-    TOKEN_CORCHETE_ABRE,
-    TOKEN_CORCHETE_CIERRA,
-    TOKEN_OPERADOR,
-    TOKEN_DIRECTIVA,
-    TOKEN_COMENTARIO, 
-    TOKEN_FIN_LINEA,
-    TOKEN_FIN_ARCHIVO,
-    TOKEN_DESCONOCIDO,
-    TOKEN_DOS_PUNTOS
-} TipoToken;
-
-//Estructura del token
-typedef struct {
-    TipoToken tipo;
-    std::string lexema;
-    size_t numeroLinea;
-    size_t columna;
-} Token;
-
-//Prototipos del lexer
-Token siguienteToken();
-void imprimirToken(const Token& t);
-const char* nombreTipoToken(TipoToken t);
-int tamR(const std::string& reg_in);
-
-//Estructuras del parser
-typedef enum {
-    OP_REGISTRO,
-    OP_INMEDIATO,
-    OP_ETIQUETA,
-    OP_MEMORIA
-} TipoOperando;
-
-typedef struct{
-    TipoOperando tipo;
-    std::string texto;
-    int tamanio;
-} Operando;
-
-typedef struct{
-    std::string mnemonico;
-    std::vector<Operando> operandos;
-    size_t numeroLinea;
-} Instruccion;
 
 //Cantidad de operandos por mnemonicos
 int cantidadOperandos(const std::string& mnemonico){
@@ -71,10 +22,20 @@ int cantidadOperandos(const std::string& mnemonico){
 
 //Lectura de un operando
 bool leerOperando(const std::vector<Token>& tokens, size_t& i, Operando& op, std::string& error){
+
+    if (i >= tokens.size()){
+        error = "Faltan operandos, error incesperado";
+        return false;
+    }
+
     if (tokens[i].tipo == TOKEN_REGISTRO){
         op.tipo = OP_REGISTRO;
         op.texto = tokens[i].lexema;
-        op.tamanio = tamR(tokens[i].lexema);
+        op.tamanio = tokens[i].tamanioBits;
+        if (op.tamanio == 0){
+            error = "Registro invalido: " + tokens[i].lexema;
+            return false;
+        }
         i++;
         return true;
     }
@@ -82,7 +43,7 @@ bool leerOperando(const std::vector<Token>& tokens, size_t& i, Operando& op, std
     if (tokens[i].tipo == TOKEN_NUMERO){
         op.tipo = OP_INMEDIATO;
         op.texto = tokens[i].lexema;
-        op.tamanio = 32;
+        op.tamanio = 32;    //De momento asi, se ajustara en la codificacion
         i++;
         return true;
     }
@@ -99,12 +60,12 @@ bool leerOperando(const std::vector<Token>& tokens, size_t& i, Operando& op, std
         std::string texto = "[";
         i++;
 
-        if (tokens[i].tipo == TOKEN_CORCHETE_CIERRA){
+        if (i >= tokens.size() || tokens[i].tipo == TOKEN_CORCHETE_CIERRA){
             error = "Memoria vacia: []";
             return false;
         }
 
-        while(tokens[i].tipo != TOKEN_CORCHETE_CIERRA){
+        while(i < tokens.size() &&tokens[i].tipo != TOKEN_CORCHETE_CIERRA){
             if (tokens[i].tipo == TOKEN_FIN_LINEA || tokens[i].tipo == TOKEN_FIN_ARCHIVO){
                 error = "falta ']' en el operando de memoria";
                 return false;
@@ -112,6 +73,11 @@ bool leerOperando(const std::vector<Token>& tokens, size_t& i, Operando& op, std
 
             texto += tokens[i].lexema;
             i++;
+        }
+
+        if (i >= tokens.size() || tokens[i].tipo != TOKEN_CORCHETE_CIERRA){
+            error = "falta ']' en el operando de memoria";
+            return false;
         }
 
         texto += "]";
@@ -141,24 +107,22 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
 
     instr.mnemonico = tokens[0].lexema;
     instr.numeroLinea = tokens[0].numeroLinea;
-
-    const int c_op = cantidadOperandos(instr.mnemonico);
+    instr.tamanioOperacion = 0; //Se calculara en la codificacion
 
     //Hay algun desconocido en la linea? Prevenimos
-    size_t i = 1;
-
-    while (tokens[i].tipo != TOKEN_FIN_LINEA && tokens[i].tipo != TOKEN_FIN_ARCHIVO){
-        if (tokens[i].tipo == TOKEN_DESCONOCIDO){
-            error = "Simbolo no identificado: " + tokens[i].lexema;
+    for (size_t k = 1; k < tokens.size(); k++){
+        if (tokens[k].tipo == TOKEN_FIN_LINEA || tokens[k].tipo == TOKEN_FIN_ARCHIVO) break;
+        //Hace falta con los comentarios? Revisar en la salida
+        if (tokens[k].tipo == TOKEN_DESCONOCIDO){
+            error = "Simbolo no identificado: " + tokens[k].lexema;
             return false;
         }
-        i++;
     }
 
-    i = 1;
+    const int c_op = cantidadOperandos(instr.mnemonico);
+    size_t i = 1;
 
     //Para el operando 1
-
     if (c_op >= 1){
         if(tokens[i].tipo == TOKEN_FIN_LINEA){
             error = "Faltan operandos";
@@ -172,13 +136,13 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
 
     //Para el operando 2
     if (c_op == 2){
-        if (tokens[i].tipo != TOKEN_COMA){
+        if (i >= tokens.size() || tokens[i].tipo != TOKEN_COMA){
             error = "Falta la coma entre los operandos";
             return false;
         }
         i++;
 
-        if (tokens[i].tipo == TOKEN_FIN_LINEA){
+        if (i >= tokens.size() || tokens[i].tipo == TOKEN_FIN_LINEA){
             error = "Faltan operandos";
             return false;
         }
@@ -189,10 +153,23 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
     }
 
     //Prevenir tokens excedentes
-    if (tokens[i].tipo != TOKEN_FIN_LINEA && tokens[i].tipo != TOKEN_FIN_ARCHIVO){
-        error = "Se ha sobresado la cantidad de Tokens";
+    if (i < tokens.size() && tokens[i].tipo != TOKEN_FIN_LINEA && tokens[i].tipo != TOKEN_FIN_ARCHIVO){
+        error = "Se ha sobrepasado la cantidad de Tokens";
         return false;
     }
+
+    //Fijacion del tamanio global de la operacion
+    int tamReg = 0;
+    for (const auto& op: instr.operandos){
+        if (op.tipo == OP_REGISTRO){
+            if (tamReg == 0) tamReg = op.tamanio;
+            else if (tamReg != op.tamanio){
+                error = "Los registros deben ser del mismo tamaño";
+                return false;
+            }
+        }
+    }
+    instr.tamanioOperacion = tamReg;
     return true;
 }
 
@@ -203,16 +180,31 @@ bool parsearLinea(const std::vector<Token>& tokens, Instruccion* instrSalida, st
     if (tokens[0].tipo == TOKEN_FIN_LINEA) return true;
     if (tokens[0].tipo == TOKEN_COMENTARIO) return true;
     if (tokens[0].tipo == TOKEN_DIRECTIVA) return true;
+    
+    size_t i = 0;
+    Instruccion instr;
+    instr.numeroLinea = tokens[0].numeroLinea;
+    instr.tamanioOperacion = 0;
 
-    //Para las etiquetas
-    if (tokens[0].tipo == TOKEN_IDENTIFICADOR && tokens.size() >= 2 && tokens[1].tipo == TOKEN_DOS_PUNTOS){
+    while (i+1 < tokens.size() && tokens[i].tipo == TOKEN_IDENTIFICADOR && tokens[i+1].tipo == TOKEN_DOS_PUNTOS){
+        instr.etiquetas.push_back(tokens[i].lexema);
+        i += 2;
+    }
+
+    //Solo etiquetas
+    if (i >= tokens.size() || tokens[i].tipo == TOKEN_FIN_LINEA){
+        if(!instr.etiquetas.empty()){
+            instr.esSoloEtiqueta = true;
+            if(instrSalida) *instrSalida = instr;
+            return true;
+        }
         return true;
-    } 
+    }
 
-    //Instrucciones
-    if (tokens[0].tipo == TOKEN_MNEMONICO){
-        Instruccion instr;
-        if (!analizarInstruccion(tokens, instr, error)) return false;
+    // Etiquetas + Instrucciones
+    if (tokens[i].tipo == TOKEN_MNEMONICO){
+        std::vector<Token> resto(tokens.begin() + i, tokens.end());
+        if (!analizarInstruccion(resto, instr, error)) return false;
         if (instrSalida) *instrSalida = instr;
         return true;
     }
@@ -239,7 +231,7 @@ bool parsearArchivo(std::vector<Instruccion>& instrucciones){
                 if(!parsearLinea(lineaActual, &instr, error)){
                     std::cerr << "[parse] linea" << t.numeroLinea << ":" << error << std::endl;
                     ok = false;
-                } else if(instr.operandos.size() > 0 || !instr.mnemonico.empty()){
+                } else if(!instr.mnemonico.empty() || !instr.etiquetas.empty()){
                     instrucciones.push_back(instr);
                 }
                 lineaActual.clear();
@@ -255,7 +247,7 @@ bool parsearArchivo(std::vector<Instruccion>& instrucciones){
             if(!parsearLinea(lineaActual, &instr, error)){
                 std::cerr << "[parse] linea " << t.numeroLinea << ": " << error << std::endl;
                 ok = false;
-            } else if(instr.operandos.size() > 0 || !instr.mnemonico.empty()){
+            } else if(!instr.mnemonico.empty() || !instr.etiquetas.empty()){
                 instrucciones.push_back(instr);
             }
             lineaActual.clear();
