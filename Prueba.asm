@@ -1,7 +1,5 @@
-BITS 32
-
 MOV EAX, 0
-JMP fin
+JMP FIN
 
 MOV EAX, 10
 ADD EAX, 5

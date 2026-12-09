@@ -19,7 +19,7 @@ struct ContextoEnsamblado {
     uint32_t contadorLocalidad = 0;
 };
 
-bool codificarIntruccion(const Instruccion& instr, InstruccionCodificada& out, 
+bool codificarInstruccion(const Instruccion& instr, InstruccionCodificada& out, 
                         ContextoEnsamblado& ctx, std::string& error);
                         
 bool codificarPrograma(const std::vector<Instruccion>& instrucciones,ContextoEnsamblado& ctx, 

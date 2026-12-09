@@ -126,26 +126,32 @@ static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::ve
 
         //Delimitadores
         if (c == ','){
-            salida.push_back({TOKEN_COMA, "," , numeroLinea, i + 1});
+            salida.push_back({TOKEN_COMA, "," , numeroLinea, i + 1, 0});
             i++;
             continue;
         }
 
         if (c == '['){
-            salida.push_back({TOKEN_CORCHETE_ABRE, "[", numeroLinea, i + 1});
+            salida.push_back({TOKEN_CORCHETE_ABRE, "[", numeroLinea, i + 1, 0});
             i++;
             continue;
         }
 
         if (c == ']'){
-            salida.push_back({TOKEN_CORCHETE_CIERRA, "]", numeroLinea, i + 1});
+            salida.push_back({TOKEN_CORCHETE_CIERRA, "]", numeroLinea, i + 1, 0});
+            i++;
+            continue;
+        }
+
+        if (c == ':'){
+            salida.push_back({TOKEN_DOS_PUNTOS, ":", numeroLinea, i + 1, 0});
             i++;
             continue;
         }
 
         //Operadores
         if (esOperador(c)){
-            salida.push_back({TOKEN_OPERADOR, std::string(1, c), numeroLinea, i + 1});
+            salida.push_back({TOKEN_OPERADOR, std::string(1, c), numeroLinea, i + 1, 0});
             i++;
             continue;
         }
@@ -162,7 +168,6 @@ static void tokenizarLinea(const std::string& linea, size_t numeroLinea, std::ve
             t.lexema = lex;
             t.numeroLinea = numeroLinea;
             t.columna = inicio + 1;
-            salida.push_back(t);
 
             if (t.tipo == TOKEN_REGISTRO){
                 t.tamanioBits = tamR(lex);

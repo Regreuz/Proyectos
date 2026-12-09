@@ -9,6 +9,12 @@
 #include <cctype> //Para clasificar y transformar caracteres
 #include <cstddef> //Manejo de tipos y macros
 
+static std::string Mayusculas(const std::string& s){
+    std::string r = s;
+    for (char& c : r) c = (char)std::toupper((unsigned char)c);
+    return r;
+}
+
 //Cantidad de operandos por mnemonicos
 int cantidadOperandos(const std::string& mnemonico){
     if (mnemonico == "MOV" || mnemonico == "ADD" || mnemonico == "SUB" || mnemonico == "CMP"){
@@ -105,7 +111,7 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
         return false;
     }
 
-    instr.mnemonico = tokens[0].lexema;
+    instr.mnemonico = Mayusculas(tokens[0].lexema);
     instr.numeroLinea = tokens[0].numeroLinea;
     instr.tamanioOperacion = 0; //Se calculara en la codificacion
 
@@ -124,7 +130,7 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
 
     //Para el operando 1
     if (c_op >= 1){
-        if(tokens[i].tipo == TOKEN_FIN_LINEA){
+        if(i >= tokens.size() || tokens[i].tipo == TOKEN_FIN_LINEA){
             error = "Faltan operandos";
             return false;
         }
@@ -175,6 +181,12 @@ bool analizarInstruccion(const std::vector<Token>& tokens, Instruccion& instr, s
 
 //Parseo, nos dara true si la linea es valida, false si hay errores
 bool parsearLinea(const std::vector<Token>& tokens, Instruccion* instrSalida, std::string& error){
+    //Previniendo basura
+    if(instrSalida){
+        *instrSalida = Instruccion{};
+        if (!tokens.empty()) instrSalida->numeroLinea = tokens[0].numeroLinea;
+    }
+    
     //Casos que debemos cubrir 
     if (tokens.empty()) return true;
     if (tokens[0].tipo == TOKEN_FIN_LINEA) return true;
@@ -183,7 +195,7 @@ bool parsearLinea(const std::vector<Token>& tokens, Instruccion* instrSalida, st
     
     size_t i = 0;
     Instruccion instr;
-    instr.numeroLinea = tokens[0].numeroLinea;
+    instr.numeroLinea = tokens[0].numeroLinea; //Numero de linea del primer token
     instr.tamanioOperacion = 0;
 
     while (i+1 < tokens.size() && tokens[i].tipo == TOKEN_IDENTIFICADOR && tokens[i+1].tipo == TOKEN_DOS_PUNTOS){
@@ -226,8 +238,7 @@ bool parsearArchivo(std::vector<Instruccion>& instrucciones){
             //Primero procesar si la utima linea quedo pendiente
             if (!lineaActual.empty()){
                 std::string error;
-                Instruccion instr;
-
+                Instruccion instr{};
                 if(!parsearLinea(lineaActual, &instr, error)){
                     std::cerr << "[parse] linea" << t.numeroLinea << ":" << error << std::endl;
                     ok = false;
@@ -243,7 +254,7 @@ bool parsearArchivo(std::vector<Instruccion>& instrucciones){
 
         if (t.tipo == TOKEN_FIN_LINEA){
             std::string error;
-            Instruccion instr;
+            Instruccion instr{};
             if(!parsearLinea(lineaActual, &instr, error)){
                 std::cerr << "[parse] linea " << t.numeroLinea << ": " << error << std::endl;
                 ok = false;

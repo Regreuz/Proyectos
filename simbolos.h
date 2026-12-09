@@ -21,10 +21,10 @@ struct ReferenciaPendiente {
     bool resuelta = false;
 };
 
-bool registrarEtiqueta(TablaSimbolos& tabla, const std::string& nombre, uint32_t direccion, std::string& error);
-
-void advertirNoUsadas(const TablaSimbolos& tabla);
-
 //Para la facilidad de uso
 using TablaSimbolos = std::unordered_map<std::string, Simbolo>;
 using ListaReferencias = std::vector<ReferenciaPendiente>;
+
+bool registrarEtiqueta(TablaSimbolos& tabla, const std::string& nombre, uint32_t direccion, std::string& error);
+
+void advertirNoUsadas(const TablaSimbolos& tabla);

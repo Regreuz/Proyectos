@@ -3,6 +3,6 @@
 
 Token siguienteToken();
 
-void imprimirToken();
+void imprimirToken(const Token& t);
 const char* nombreTipoToken(TipoToken t);
 int tamR(const std::string& reg_in);

@@ -5,11 +5,17 @@
 #include <iostream>
 #include <limits> // Da info acerca de propiedades o tipos aritmeticos
 
-void escribirLE(std::vector<uint8_t>& bytes, uint32_t pos, int32_t valor, uint8_t tamano){
+static bool escribirLE(std::vector<uint8_t>& bytes, uint32_t pos, int32_t valor, uint8_t tamano){
+    //Validar que la escritura cabe en el buffer
+    if (pos > bytes.size() || tamano > bytes.size() - pos){
+        return false;
+    }
+    
     uint32_t v = (uint32_t)valor; //Complemento a dos
     for (uint8_t k = 0; k < tamano; ++k){
         bytes[pos + k] = (uint8_t)((v >> (8*k)) & 0xFF);
     }
+    return true;
 }
 
 bool resolverReferencias(std::vector<uint8_t>& codigoMaquina, TablaSimbolos& tablaSimbolos, 
@@ -53,7 +59,11 @@ bool resolverReferencias(std::vector<uint8_t>& codigoMaquina, TablaSimbolos& tab
         }
 
         //Escritura en little-endian en el buffer
-        escribirLE(codigoMaquina, ref.posicionDesplazamiento, (int32_t)disp, ref.tamanioDesplazamiento);
+        if (!escribirLE(codigoMaquina, ref.posicionDesplazamiento, (int32_t)disp, ref.tamanioDesplazamiento)){
+            mensajeError = "linea" + std::to_string(ref.numeroLinea) + ": posicion fuera de rango";
+            ok = false;
+            continue; //No marcar como resulta
+        }
 
         //Marcar resuelta y etiqueta usada
         ref.resuelta = true;

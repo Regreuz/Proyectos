@@ -24,7 +24,7 @@ const Simbolo* buscarSimbolo(const TablaSimbolos& tabla, const std::string& nomb
     return it == tabla.end() ? nullptr : &it->second; //Si no los encuentra manda el nullptr
 }
 
-void advertenciaNoUsada(const TablaSimbolos& tabla){
+void advertirNoUsadas(const TablaSimbolos& tabla){
     for (const auto& kv : tabla){
         if (kv.second.definida && !kv.second.usada)
             std::cerr << "[advertencia] etiqueta '" << kv.first << "' declarada, pero nunca usada\n";

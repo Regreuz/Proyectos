@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <cstdio>
 
 int main(int argc, char *argv[]){
 
@@ -40,28 +41,34 @@ int main(int argc, char *argv[]){
     std::vector<std::string> errores;
     
     bool okCod = true; 
-
+    bool ErrorCodificacion = false;
     for (const auto& instr : instrucciones){
+        if(ErrorCodificacion) break;
+
         //Registro de etiquetas declaradas en la entrada
         for (const auto& etq : instr.etiquetas){
             std::string err;
             if (!registrarEtiqueta(ctx.tabla, etq,ctx.contadorLocalidad, err)){
                 errores.push_back("linea " + std::to_string(instr.numeroLinea) + ": " + err);
                 okCod = false;
+                ErrorCodificacion = true;
+                break;
             }
         }
 
+        if (ErrorCodificacion) break;
         if (instr.esSoloEtiqueta) continue;
 
         InstruccionCodificada ic;
         std::string error;
 
-        if(codificarIntruccion(instr, ic, ctx, error)){
+        if(codificarInstruccion(instr, ic, ctx, error)){
             ctx.contadorLocalidad += (uint32_t)ic.bytes.size();
             codificadas.push_back(ic);
         }else{
             errores.push_back("linea " + std::to_string(instr.numeroLinea) + ": " + error);
             okCod = false;
+            ErrorCodificacion = true; //Prevenimos que los saltos sean incorretos
         }
     }
 
@@ -71,10 +78,15 @@ int main(int argc, char *argv[]){
         codigoMaquina.insert(codigoMaquina.end(), ic.bytes.begin(), ic.bytes.end());
 
     std::string errBack;
-    bool okBack = resolverReferencias(codigoMaquina, ctx.tabla, ctx.referencias, errBack);
-
-    if (!okBack){
-        errores.push_back(errBack);
+    bool okBack = true;
+    
+    if (okCod && okParse){
+        okBack = resolverReferencias(codigoMaquina, ctx.tabla, ctx.referencias, errBack);
+        if (!okBack){
+            errores.push_back(errBack);
+        }
+    }else {
+        okBack = false; //No intentar backpatch sobre un buffer invalido
     }
 
     advertirNoUsadas(ctx.tabla);
