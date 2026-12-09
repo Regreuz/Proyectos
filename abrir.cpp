@@ -100,7 +100,14 @@ int main(int argc, char *argv[]){
     advertirNoUsadas(ctx.tabla);
 
     //Mostrar resultados
-    std::cout <<"Codigo Maquina: \n";
+    size_t posBuffer = 0;
+    for (auto& ic : codificadas){
+        for(size_t i = 0; i < ic.bytes.size(); i++){
+            ic.bytes[i] = codigoMaquina[posBuffer + i];
+        }
+        posBuffer += ic.bytes.size();
+    }
+    std::printf("Codigo Maquina: \n");
 
     size_t offsetActual = 0;
     for (const auto& ic : codificadas){
